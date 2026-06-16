@@ -1,64 +1,69 @@
-const { db } = require('../config/database');
-const dayjs = require('dayjs');
+const { db } = require("../config/database");
+const dayjs = require("dayjs");
 const {
   WORK_ORDER_STATUS,
   STATUS_LABELS,
   generateOrderNo,
   generateReportNo,
   isValidStatusTransition,
-  updateWorkOrderActualHours
-} = require('../utils/helpers');
+  updateWorkOrderActualHours,
+} = require("../utils/helpers");
 
 class WorkOrderService {
   static getAll(params = {}) {
     const {
       page = 1,
       pageSize = 20,
-      keyword = '',
+      keyword = "",
       status,
       customer_id,
       test_type_id,
       inspector_id,
       start_date,
-      end_date
+      end_date,
     } = params;
     const offset = (page - 1) * pageSize;
-    
+
     const conditions = [];
     const queryParams = [];
-    
+
     if (keyword) {
-      conditions.push('(wo.order_no LIKE ? OR wo.title LIKE ?)');
+      conditions.push("(wo.order_no LIKE ? OR wo.title LIKE ?)");
       queryParams.push(`%${keyword}%`, `%${keyword}%`);
     }
     if (status) {
-      conditions.push('wo.status = ?');
+      conditions.push("wo.status = ?");
       queryParams.push(status);
     }
     if (customer_id) {
-      conditions.push('wo.customer_id = ?');
+      conditions.push("wo.customer_id = ?");
       queryParams.push(customer_id);
     }
     if (test_type_id) {
-      conditions.push('wo.test_type_id = ?');
+      conditions.push("wo.test_type_id = ?");
       queryParams.push(test_type_id);
     }
     if (inspector_id) {
-      conditions.push('wo.id IN (SELECT work_order_id FROM work_order_assignments WHERE inspector_id = ?)');
+      conditions.push(
+        "wo.id IN (SELECT work_order_id FROM work_order_assignments WHERE inspector_id = ?)",
+      );
       queryParams.push(inspector_id);
     }
     if (start_date) {
-      conditions.push('DATE(wo.created_at) >= ?');
+      conditions.push("DATE(wo.created_at) >= ?");
       queryParams.push(start_date);
     }
     if (end_date) {
-      conditions.push('DATE(wo.created_at) <= ?');
+      conditions.push("DATE(wo.created_at) <= ?");
       queryParams.push(end_date);
     }
-    
-    const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
 
-    const list = db.prepare(`
+    const whereClause =
+      conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : "";
+
+    const list = db
+      .prepare(
+        `
       SELECT wo.*,
         c.name as customer_name,
         tt.name as test_type_name,
@@ -70,26 +75,34 @@ class WorkOrderService {
       ${whereClause}
       ORDER BY wo.created_at DESC
       LIMIT ? OFFSET ?
-    `).all(...queryParams, pageSize, offset);
+    `,
+      )
+      .all(...queryParams, pageSize, offset);
 
-    const total = db.prepare(`
+    const total = db
+      .prepare(
+        `
       SELECT COUNT(*) as count FROM work_orders wo
-      ${whereClause.replace(/wo\./g, '')}
-    `).get(...queryParams);
+      ${whereClause.replace(/wo\./g, "")}
+    `,
+      )
+      .get(...queryParams);
 
     return {
-      list: list.map(item => ({
+      list: list.map((item) => ({
         ...item,
-        status_label: STATUS_LABELS[item.status] || item.status
+        status_label: STATUS_LABELS[item.status] || item.status,
       })),
       total: total.count,
       page: parseInt(page),
-      pageSize: parseInt(pageSize)
+      pageSize: parseInt(pageSize),
     };
   }
 
   static getById(id) {
-    const order = db.prepare(`
+    const order = db
+      .prepare(
+        `
       SELECT wo.*,
         c.name as customer_name,
         c.contact_person as customer_contact,
@@ -102,11 +115,15 @@ class WorkOrderService {
       JOIN customers c ON c.id = wo.customer_id
       JOIN test_types tt ON tt.id = wo.test_type_id
       WHERE wo.id = ?
-    `).get(id);
+    `,
+      )
+      .get(id);
 
     if (!order) return null;
 
-    const assignments = db.prepare(`
+    const assignments = db
+      .prepare(
+        `
       SELECT
         a.id,
         a.inspector_id,
@@ -120,9 +137,13 @@ class WorkOrderService {
       LEFT JOIN inspectors i ON i.id = a.inspector_id
       LEFT JOIN equipment e ON e.id = a.equipment_id
       WHERE a.work_order_id = ?
-    `).all(id);
+    `,
+      )
+      .all(id);
 
-    const timeClocks = db.prepare(`
+    const timeClocks = db
+      .prepare(
+        `
       SELECT tc.*,
         i.name as inspector_name,
         e.name as equipment_name
@@ -131,22 +152,26 @@ class WorkOrderService {
       LEFT JOIN equipment e ON e.id = tc.equipment_id
       WHERE tc.work_order_id = ?
       ORDER BY tc.clock_in DESC
-    `).all(id);
+    `,
+      )
+      .all(id);
 
-    const bill = db.prepare('SELECT * FROM bills WHERE work_order_id = ?').get(id);
+    const bill = db
+      .prepare("SELECT * FROM bills WHERE work_order_id = ?")
+      .get(id);
 
     return {
       ...order,
       status_label: STATUS_LABELS[order.status] || order.status,
       assignments,
       time_clocks: timeClocks,
-      bill
+      bill,
     };
   }
 
   static create(data) {
     const orderNo = data.order_no || generateOrderNo();
-    
+
     const stmt = db.prepare(`
       INSERT INTO work_orders (
         order_no, customer_id, test_type_id, title, description,
@@ -162,54 +187,83 @@ class WorkOrderService {
       data.title,
       data.description || null,
       data.planned_hours || null,
-      data.priority || 'normal',
+      data.priority || "normal",
       data.contact_person || null,
       data.contact_phone || null,
       data.location || null,
-      data.created_by || null
+      data.created_by || null,
     );
 
     return this.getById(result.lastInsertRowid);
   }
 
   static assign(id, data) {
-    const order = db.prepare('SELECT * FROM work_orders WHERE id = ?').get(id);
-    if (!order) throw new Error('工单不存在');
+    const order = db.prepare("SELECT * FROM work_orders WHERE id = ?").get(id);
+    if (!order) throw new Error("工单不存在");
+
+    const assignmentsToInsert = [];
+
+    if (data.assignments && Array.isArray(data.assignments)) {
+      for (const a of data.assignments) {
+        if (a.inspector_id || a.equipment_id) {
+          assignmentsToInsert.push({
+            inspector_id: a.inspector_id || null,
+            equipment_id: a.equipment_id || null,
+          });
+        }
+      }
+    }
+
+    if (data.inspector_ids && Array.isArray(data.inspector_ids)) {
+      for (const inspectorId of data.inspector_ids) {
+        if (inspectorId) {
+          assignmentsToInsert.push({
+            inspector_id: inspectorId,
+            equipment_id: null,
+          });
+        }
+      }
+    }
+
+    if (data.equipment_ids && Array.isArray(data.equipment_ids)) {
+      for (const equipmentId of data.equipment_ids) {
+        if (equipmentId) {
+          assignmentsToInsert.push({
+            inspector_id: null,
+            equipment_id: equipmentId,
+          });
+        }
+      }
+    }
+
+    if (assignmentsToInsert.length === 0) {
+      throw new Error("请至少选择一名检测员或一台设备");
+    }
 
     const transaction = db.transaction(() => {
-      db.prepare('DELETE FROM work_order_assignments WHERE work_order_id = ?').run(id);
+      db.prepare(
+        "DELETE FROM work_order_assignments WHERE work_order_id = ?",
+      ).run(id);
 
       const insertStmt = db.prepare(`
         INSERT INTO work_order_assignments (work_order_id, inspector_id, equipment_id)
         VALUES (?, ?, ?)
       `);
 
-      if (data.assignments && Array.isArray(data.assignments)) {
-        for (const a of data.assignments) {
-          insertStmt.run(id, a.inspector_id || null, a.equipment_id || null);
-        }
-      }
-
-      if (data.inspector_ids && Array.isArray(data.inspector_ids)) {
-        for (const inspectorId of data.inspector_ids) {
-          insertStmt.run(id, inspectorId, null);
-        }
-      }
-
-      if (data.equipment_ids && Array.isArray(data.equipment_ids)) {
-        for (const equipmentId of data.equipment_ids) {
-          insertStmt.run(id, null, equipmentId);
-        }
+      for (const a of assignmentsToInsert) {
+        insertStmt.run(id, a.inspector_id, a.equipment_id);
       }
 
       if (order.status === WORK_ORDER_STATUS.PENDING_ASSIGNMENT) {
-        db.prepare(`
+        db.prepare(
+          `
           UPDATE work_orders SET
             status = ?,
             assigned_at = CURRENT_TIMESTAMP,
             updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
-        `).run(WORK_ORDER_STATUS.IN_PROGRESS, id);
+        `,
+        ).run(WORK_ORDER_STATUS.IN_PROGRESS, id);
       }
     });
 
@@ -218,39 +272,46 @@ class WorkOrderService {
   }
 
   static updateStatus(id, newStatus, data = {}) {
-    const order = db.prepare('SELECT * FROM work_orders WHERE id = ?').get(id);
-    if (!order) throw new Error('工单不存在');
+    const order = db.prepare("SELECT * FROM work_orders WHERE id = ?").get(id);
+    if (!order) throw new Error("工单不存在");
 
     if (!isValidStatusTransition(order.status, newStatus)) {
-      throw new Error(`无法从状态【${STATUS_LABELS[order.status]}】变更为【${STATUS_LABELS[newStatus]}】`);
+      throw new Error(
+        `无法从状态【${STATUS_LABELS[order.status]}】变更为【${STATUS_LABELS[newStatus]}】`,
+      );
     }
 
     const updates = { status: newStatus };
 
     if (newStatus === WORK_ORDER_STATUS.IN_PROGRESS && !order.started_at) {
-      updates.started_at = dayjs().format('YYYY-MM-DD HH:mm:ss');
+      updates.started_at = dayjs().format("YYYY-MM-DD HH:mm:ss");
     }
     if (newStatus === WORK_ORDER_STATUS.PENDING_REPORT) {
-      updates.completed_at = dayjs().format('YYYY-MM-DD HH:mm:ss');
+      updates.completed_at = dayjs().format("YYYY-MM-DD HH:mm:ss");
       const totalHours = updateWorkOrderActualHours(id);
     }
     if (newStatus === WORK_ORDER_STATUS.COMPLETED) {
       updates.report_no = data.report_no || generateReportNo();
-      updates.report_date = data.report_date || dayjs().format('YYYY-MM-DD');
+      updates.report_date = data.report_date || dayjs().format("YYYY-MM-DD");
     }
 
-    const fields = Object.keys(updates).map(k => `${k} = ?`).join(', ');
+    const fields = Object.keys(updates)
+      .map((k) => `${k} = ?`)
+      .join(", ");
     const values = [...Object.values(updates), id];
 
-    db.prepare(`
+    db.prepare(
+      `
       UPDATE work_orders SET ${fields}, updated_at = CURRENT_TIMESTAMP WHERE id = ?
-    `).run(...values);
+    `,
+    ).run(...values);
 
     return this.getById(id);
   }
 
   static update(id, data) {
-    db.prepare(`
+    db.prepare(
+      `
       UPDATE work_orders SET
         title = COALESCE(?, title),
         description = COALESCE(?, description),
@@ -261,7 +322,8 @@ class WorkOrderService {
         location = COALESCE(?, location),
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
-    `).run(
+    `,
+    ).run(
       data.title ?? null,
       data.description ?? null,
       data.planned_hours ?? null,
@@ -269,24 +331,28 @@ class WorkOrderService {
       data.contact_person ?? null,
       data.contact_phone ?? null,
       data.location ?? null,
-      id
+      id,
     );
     return this.getById(id);
   }
 
   static delete(id) {
     const order = this.getById(id);
-    if (!order) throw new Error('工单不存在');
+    if (!order) throw new Error("工单不存在");
     if (order.status !== WORK_ORDER_STATUS.PENDING_ASSIGNMENT) {
-      throw new Error('仅待派工状态的工单可删除');
+      throw new Error("仅待派工状态的工单可删除");
     }
-    return db.prepare('DELETE FROM work_orders WHERE id = ?').run(id);
+    return db.prepare("DELETE FROM work_orders WHERE id = ?").run(id);
   }
 
   static getStatusCounts() {
-    const rows = db.prepare(`
+    const rows = db
+      .prepare(
+        `
       SELECT status, COUNT(*) as count FROM work_orders GROUP BY status
-    `).all();
+    `,
+      )
+      .all();
     const result = {};
     for (const key of Object.keys(STATUS_LABELS)) {
       result[key] = 0;

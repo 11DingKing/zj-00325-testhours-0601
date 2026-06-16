@@ -1,5 +1,6 @@
 const { db } = require("../config/database");
 const dayjs = require("dayjs");
+const EquipmentService = require("./equipmentService");
 const {
   WORK_ORDER_STATUS,
   STATUS_LABELS,
@@ -128,6 +129,8 @@ class WorkOrderService {
         a.id,
         a.inspector_id,
         a.equipment_id,
+        a.planned_start_date,
+        a.planned_end_date,
         i.name as inspector_name,
         i.employee_no,
         e.name as equipment_name,
@@ -175,9 +178,10 @@ class WorkOrderService {
     const stmt = db.prepare(`
       INSERT INTO work_orders (
         order_no, customer_id, test_type_id, title, description,
-        planned_hours, priority, contact_person, contact_phone,
+        planned_hours, planned_start_date, planned_end_date,
+        priority, contact_person, contact_phone,
         location, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const result = stmt.run(
@@ -187,6 +191,8 @@ class WorkOrderService {
       data.title,
       data.description || null,
       data.planned_hours || null,
+      data.planned_start_date || null,
+      data.planned_end_date || null,
       data.priority || "normal",
       data.contact_person || null,
       data.contact_phone || null,
@@ -209,6 +215,8 @@ class WorkOrderService {
           assignmentsToInsert.push({
             inspector_id: a.inspector_id || null,
             equipment_id: a.equipment_id || null,
+            planned_start_date: a.planned_start_date || data.planned_start_date || order.planned_start_date,
+            planned_end_date: a.planned_end_date || data.planned_end_date || order.planned_end_date,
           });
         }
       }
@@ -220,6 +228,8 @@ class WorkOrderService {
           assignmentsToInsert.push({
             inspector_id: inspectorId,
             equipment_id: null,
+            planned_start_date: data.planned_start_date || order.planned_start_date,
+            planned_end_date: data.planned_end_date || order.planned_end_date,
           });
         }
       }
@@ -231,6 +241,8 @@ class WorkOrderService {
           assignmentsToInsert.push({
             inspector_id: null,
             equipment_id: equipmentId,
+            planned_start_date: data.planned_start_date || order.planned_start_date,
+            planned_end_date: data.planned_end_date || order.planned_end_date,
           });
         }
       }
@@ -240,30 +252,74 @@ class WorkOrderService {
       throw new Error("请至少选择一名检测员或一台设备");
     }
 
+    const conflictErrors = [];
+    for (const a of assignmentsToInsert) {
+      if (a.equipment_id && a.planned_start_date && a.planned_end_date) {
+        const conflict = EquipmentService.checkConflict(
+          a.equipment_id,
+          a.planned_start_date,
+          a.planned_end_date,
+          id
+        );
+        if (conflict.has_conflict) {
+          const equip = db.prepare("SELECT * FROM equipment WHERE id = ?").get(a.equipment_id);
+          const conflictDetails = conflict.conflicts.map(c =>
+            `【${c.order_no}】${c.title} (${c.customer_name}, ${c.planned_start_date} ~ ${c.planned_end_date})`
+          ).join("; ");
+          conflictErrors.push(
+            `设备【${equip ? equip.name : a.equipment_id}】时段冲突: ${conflictDetails}`
+          );
+        }
+      }
+    }
+    if (conflictErrors.length > 0) {
+      throw new Error(conflictErrors.join("; "));
+    }
+
     const transaction = db.transaction(() => {
       db.prepare(
         "DELETE FROM work_order_assignments WHERE work_order_id = ?",
       ).run(id);
 
       const insertStmt = db.prepare(`
-        INSERT INTO work_order_assignments (work_order_id, inspector_id, equipment_id)
-        VALUES (?, ?, ?)
+        INSERT INTO work_order_assignments (
+          work_order_id, inspector_id, equipment_id,
+          planned_start_date, planned_end_date
+        ) VALUES (?, ?, ?, ?, ?)
       `);
 
       for (const a of assignmentsToInsert) {
-        insertStmt.run(id, a.inspector_id, a.equipment_id);
+        insertStmt.run(
+          id,
+          a.inspector_id,
+          a.equipment_id,
+          a.planned_start_date || null,
+          a.planned_end_date || null
+        );
+      }
+
+      const updateFields = [];
+      const updateValues = [];
+      
+      if (data.planned_start_date !== undefined) {
+        updateFields.push("planned_start_date = ?");
+        updateValues.push(data.planned_start_date || null);
+      }
+      if (data.planned_end_date !== undefined) {
+        updateFields.push("planned_end_date = ?");
+        updateValues.push(data.planned_end_date || null);
       }
 
       if (order.status === WORK_ORDER_STATUS.PENDING_ASSIGNMENT) {
-        db.prepare(
-          `
-          UPDATE work_orders SET
-            status = ?,
-            assigned_at = CURRENT_TIMESTAMP,
-            updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `,
-        ).run(WORK_ORDER_STATUS.IN_PROGRESS, id);
+        updateFields.push("status = ?");
+        updateValues.push(WORK_ORDER_STATUS.IN_PROGRESS);
+        updateFields.push("assigned_at = CURRENT_TIMESTAMP");
+      }
+      updateFields.push("updated_at = CURRENT_TIMESTAMP");
+      updateValues.push(id);
+
+      if (updateFields.length > 0) {
+        db.prepare(`UPDATE work_orders SET ${updateFields.join(", ")} WHERE id = ?`).run(...updateValues);
       }
     });
 
@@ -316,6 +372,8 @@ class WorkOrderService {
         title = COALESCE(?, title),
         description = COALESCE(?, description),
         planned_hours = COALESCE(?, planned_hours),
+        planned_start_date = COALESCE(?, planned_start_date),
+        planned_end_date = COALESCE(?, planned_end_date),
         priority = COALESCE(?, priority),
         contact_person = COALESCE(?, contact_person),
         contact_phone = COALESCE(?, contact_phone),
@@ -327,6 +385,8 @@ class WorkOrderService {
       data.title ?? null,
       data.description ?? null,
       data.planned_hours ?? null,
+      data.planned_start_date ?? null,
+      data.planned_end_date ?? null,
       data.priority ?? null,
       data.contact_person ?? null,
       data.contact_phone ?? null,

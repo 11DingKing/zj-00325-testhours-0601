@@ -20,6 +20,30 @@ router.get('/categories', (req, res) => {
   }
 });
 
+router.get('/schedule', (req, res) => {
+  try {
+    const data = EquipmentService.getSchedule(req.query);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/check-conflict', (req, res) => {
+  try {
+    const { equipment_id, planned_start_date, planned_end_date, exclude_work_order_id } = req.query;
+    const data = EquipmentService.checkConflict(
+      equipment_id,
+      planned_start_date,
+      planned_end_date,
+      exclude_work_order_id
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
 router.get('/:id', (req, res) => {
   try {
     const data = EquipmentService.getById(req.params.id);

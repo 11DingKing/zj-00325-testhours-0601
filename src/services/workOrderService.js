@@ -1,6 +1,7 @@
 const { db } = require("../config/database");
 const dayjs = require("dayjs");
 const EquipmentService = require("./equipmentService");
+const InspectorService = require("./inspectorService");
 const {
   WORK_ORDER_STATUS,
   STATUS_LABELS,
@@ -215,8 +216,14 @@ class WorkOrderService {
           assignmentsToInsert.push({
             inspector_id: a.inspector_id || null,
             equipment_id: a.equipment_id || null,
-            planned_start_date: a.planned_start_date || data.planned_start_date || order.planned_start_date,
-            planned_end_date: a.planned_end_date || data.planned_end_date || order.planned_end_date,
+            planned_start_date:
+              a.planned_start_date ||
+              data.planned_start_date ||
+              order.planned_start_date,
+            planned_end_date:
+              a.planned_end_date ||
+              data.planned_end_date ||
+              order.planned_end_date,
           });
         }
       }
@@ -228,7 +235,8 @@ class WorkOrderService {
           assignmentsToInsert.push({
             inspector_id: inspectorId,
             equipment_id: null,
-            planned_start_date: data.planned_start_date || order.planned_start_date,
+            planned_start_date:
+              data.planned_start_date || order.planned_start_date,
             planned_end_date: data.planned_end_date || order.planned_end_date,
           });
         }
@@ -241,7 +249,8 @@ class WorkOrderService {
           assignmentsToInsert.push({
             inspector_id: null,
             equipment_id: equipmentId,
-            planned_start_date: data.planned_start_date || order.planned_start_date,
+            planned_start_date:
+              data.planned_start_date || order.planned_start_date,
             planned_end_date: data.planned_end_date || order.planned_end_date,
           });
         }
@@ -254,20 +263,47 @@ class WorkOrderService {
 
     const conflictErrors = [];
     for (const a of assignmentsToInsert) {
+      if (a.inspector_id && a.planned_start_date && a.planned_end_date) {
+        const conflict = InspectorService.checkConflict(
+          a.inspector_id,
+          a.planned_start_date,
+          a.planned_end_date,
+          id,
+        );
+        if (conflict.has_conflict) {
+          const insp = db
+            .prepare("SELECT * FROM inspectors WHERE id = ?")
+            .get(a.inspector_id);
+          const conflictDetails = conflict.conflicts
+            .map(
+              (c) =>
+                `【${c.order_no}】${c.title} (${c.customer_name}, ${c.planned_start_date} ~ ${c.planned_end_date})`,
+            )
+            .join("; ");
+          conflictErrors.push(
+            `检测员【${insp ? insp.name : a.inspector_id}】时段冲突: ${conflictDetails}`,
+          );
+        }
+      }
       if (a.equipment_id && a.planned_start_date && a.planned_end_date) {
         const conflict = EquipmentService.checkConflict(
           a.equipment_id,
           a.planned_start_date,
           a.planned_end_date,
-          id
+          id,
         );
         if (conflict.has_conflict) {
-          const equip = db.prepare("SELECT * FROM equipment WHERE id = ?").get(a.equipment_id);
-          const conflictDetails = conflict.conflicts.map(c =>
-            `【${c.order_no}】${c.title} (${c.customer_name}, ${c.planned_start_date} ~ ${c.planned_end_date})`
-          ).join("; ");
+          const equip = db
+            .prepare("SELECT * FROM equipment WHERE id = ?")
+            .get(a.equipment_id);
+          const conflictDetails = conflict.conflicts
+            .map(
+              (c) =>
+                `【${c.order_no}】${c.title} (${c.customer_name}, ${c.planned_start_date} ~ ${c.planned_end_date})`,
+            )
+            .join("; ");
           conflictErrors.push(
-            `设备【${equip ? equip.name : a.equipment_id}】时段冲突: ${conflictDetails}`
+            `设备【${equip ? equip.name : a.equipment_id}】时段冲突: ${conflictDetails}`,
           );
         }
       }
@@ -294,13 +330,13 @@ class WorkOrderService {
           a.inspector_id,
           a.equipment_id,
           a.planned_start_date || null,
-          a.planned_end_date || null
+          a.planned_end_date || null,
         );
       }
 
       const updateFields = [];
       const updateValues = [];
-      
+
       if (data.planned_start_date !== undefined) {
         updateFields.push("planned_start_date = ?");
         updateValues.push(data.planned_start_date || null);
@@ -319,7 +355,9 @@ class WorkOrderService {
       updateValues.push(id);
 
       if (updateFields.length > 0) {
-        db.prepare(`UPDATE work_orders SET ${updateFields.join(", ")} WHERE id = ?`).run(...updateValues);
+        db.prepare(
+          `UPDATE work_orders SET ${updateFields.join(", ")} WHERE id = ?`,
+        ).run(...updateValues);
       }
     });
 

@@ -4,6 +4,8 @@ const {
   WORK_ORDER_STATUS,
   calculateDurationHours,
   updateWorkOrderActualHours,
+  checkInspectorConflict,
+  checkEquipmentConflict,
 } = require("../utils/helpers");
 
 class TimeClockService {
@@ -34,6 +36,45 @@ class TimeClockService {
     }
 
     const clockInTime = data.clock_in || dayjs().format("YYYY-MM-DD HH:mm:ss");
+
+    const inspectorConflict = checkInspectorConflict(
+      data.inspector_id,
+      clockInTime,
+      null,
+      data.work_order_id,
+    );
+    if (inspectorConflict.has_conflict) {
+      const details = inspectorConflict.conflicts
+        .map(
+          (c) =>
+            `【${c.order_no}】${c.title} (${c.customer_name}, ${c.clock_in}${c.clock_out ? " ~ " + c.clock_out : " 进行中"})`,
+        )
+        .join("; ");
+      throw new Error(`检测员时段冲突: ${details}`);
+    }
+
+    if (data.equipment_id) {
+      const equipmentConflict = checkEquipmentConflict(
+        data.equipment_id,
+        clockInTime,
+        null,
+        data.work_order_id,
+      );
+      if (equipmentConflict.has_conflict) {
+        const details = equipmentConflict.conflicts
+          .map(
+            (c) =>
+              `【${c.order_no}】${c.title} (${c.customer_name}, ${c.inspector_name || "未知检测员"}, ${c.clock_in}${c.clock_out ? " ~ " + c.clock_out : " 进行中"})`,
+          )
+          .join("; ");
+        const equip = db
+          .prepare("SELECT * FROM equipment WHERE id = ?")
+          .get(data.equipment_id);
+        throw new Error(
+          `设备【${equip ? equip.name : data.equipment_id}】时段冲突: ${details}`,
+        );
+      }
+    }
 
     const transaction = db.transaction(() => {
       const result = db
@@ -133,6 +174,50 @@ class TimeClockService {
 
     if (clockIn && clockOut) {
       duration = calculateDurationHours(clockIn, clockOut);
+    }
+
+    const equipmentId =
+      data.equipment_id !== undefined ? data.equipment_id : clock.equipment_id;
+
+    const inspectorConflict = checkInspectorConflict(
+      clock.inspector_id,
+      clockIn,
+      clockOut,
+      clock.work_order_id,
+      id,
+    );
+    if (inspectorConflict.has_conflict) {
+      const details = inspectorConflict.conflicts
+        .map(
+          (c) =>
+            `【${c.order_no}】${c.title} (${c.customer_name}, ${c.clock_in}${c.clock_out ? " ~ " + c.clock_out : " 进行中"})`,
+        )
+        .join("; ");
+      throw new Error(`检测员时段冲突: ${details}`);
+    }
+
+    if (equipmentId) {
+      const equipmentConflict = checkEquipmentConflict(
+        equipmentId,
+        clockIn,
+        clockOut,
+        clock.work_order_id,
+        id,
+      );
+      if (equipmentConflict.has_conflict) {
+        const details = equipmentConflict.conflicts
+          .map(
+            (c) =>
+              `【${c.order_no}】${c.title} (${c.customer_name}, ${c.inspector_name || "未知检测员"}, ${c.clock_in}${c.clock_out ? " ~ " + c.clock_out : " 进行中"})`,
+          )
+          .join("; ");
+        const equip = db
+          .prepare("SELECT * FROM equipment WHERE id = ?")
+          .get(equipmentId);
+        throw new Error(
+          `设备【${equip ? equip.name : equipmentId}】时段冲突: ${details}`,
+        );
+      }
     }
 
     db.prepare(
